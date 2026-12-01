@@ -1,22 +1,60 @@
 name: Build APK
+
 on:
   push:
   workflow_dispatch:
+
 jobs:
   build:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: "17"
+
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: "8.9"
+
+      - name: Unzip the project
+        run: |
+          set -euo pipefail
+          # Use the zip in the repo root (if there are several, the last one by name)
+          ZIP="$(find . -maxdepth 1 -iname '*.zip' | sort -V | tail -n 1)"
+          if [ -n "$ZIP" ]; then
+            echo "Unzipping: $ZIP"
+            mkdir -p _project
+            unzip -q -o "$ZIP" -d _project -x '__MACOSX/*'
+            SEARCH=_project
+          else
+            echo "No zip found - using the repo files as they are"
+            SEARCH=.
+          fi
+          # Find the folder that contains settings.gradle(.kts)
+          SETTINGS="$(find "$SEARCH" -maxdepth 3 \( -name settings.gradle -o -name settings.gradle.kts \) -print -quit)"
+          if [ -z "$SETTINGS" ]; then
+            echo "::error::No settings.gradle(.kts) found - is this an Android Gradle project?"
+            exit 1
+          fi
+          PROJECT_DIR="$(cd "$(dirname "$SETTINGS")" && pwd)"
+          echo "Project folder: $PROJECT_DIR"
+          echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
+
       - name: Build debug APK
-        run: gradle assembleDebug --no-daemon --stacktrace
+        working-directory: ${{ env.PROJECT_DIR }}
+        run: |
+          if [ -f gradlew ]; then
+            chmod +x gradlew
+            ./gradlew assembleDebug --no-daemon --stacktrace
+          else
+            gradle assembleDebug --no-daemon --stacktrace
+          fi
+
       - uses: actions/upload-artifact@v4
         with:
           name: IPTVHome-debug-apk
-          path: app/build/outputs/apk/debug/*.apk
+          path: ${{ env.PROJECT_DIR }}/app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
